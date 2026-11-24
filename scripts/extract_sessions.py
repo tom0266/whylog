@@ -33,6 +33,12 @@ SKIP_PREFIXES = (
 EDIT_TOOLS = {"Edit", "Write", "NotebookEdit"}
 SELF_MARK = "[worklog-auto]"   # marker whylog puts in its own summary prompts (daily.sh / rollup.sh)
 
+# Antigravity CLI (agy) sessions, if present. Its transcripts have another shape and carry no cwd:
+#   <AGY_ROOT>/brain/<conversation id>/.system_generated/logs/transcript.jsonl
+#   <AGY_ROOT>/cache/conversation_metadata.json   (conversation id -> workspace folder)
+AGY_ROOT = os.path.expanduser("~/.gemini/antigravity-cli")
+AGY_EDIT_TOOLS = {"write_file", "edit_file"}
+
 
 def is_real_prompt(text):
     t = text.strip()
@@ -121,14 +127,65 @@ def scan(path, day, repo, skip=""):
     return cwd, prompts, files, cmds, conclusion
 
 
+def agy_workspaces():
+    """Map each agy conversation id to the folder it was started in."""
+    try:
+        meta = json.load(open(os.path.join(AGY_ROOT, "cache", "conversation_metadata.json")))
+    except Exception:
+        return {}
+    out = {}
+    for cid, v in (meta.get("conversations") or {}).items():
+        uris = ((v or {}).get("summary") or {}).get("WorkspaceURIs") or []
+        if uris:
+            out[cid] = uris[0].replace("file://", "", 1)
+    return out
+
+
+def agy_arg(v):
+    """agy stores each tool argument as a JSON-encoded string."""
+    try:
+        return json.loads(v) if isinstance(v, str) else v
+    except Exception:
+        return v
+
+
+def scan_agy(path, day, repo, cwd):
+    """Extract the target (local) date's events from one agy transcript."""
+    prompts, files, cmds, conclusion = [], Counter(), [], ""
+    for line in open(path, errors="replace"):
+        try:
+            o = json.loads(line)
+        except Exception:
+            continue
+        if local_date(o.get("created_at", "")) != day:
+            continue
+        kind = o.get("type")
+        if kind == "USER_INPUT":
+            t = o.get("content") or ""
+            if "<USER_REQUEST>" in t:      # the rest of the content is metadata the CLI appends
+                t = t.split("<USER_REQUEST>", 1)[1].split("</USER_REQUEST>", 1)[0]
+            if is_real_prompt(t) and t.strip() not in ("exit", "quit"):
+                prompts.append(" ".join(t.split())[:PROMPT_CHARS])
+        elif kind == "PLANNER_RESPONSE":
+            for c in o.get("tool_calls") or []:
+                name, args = c.get("name"), c.get("args") or {}
+                if name in AGY_EDIT_TOOLS and args.get("Path"):
+                    f = str(agy_arg(args["Path"]))
+                    if not f.startswith(AGY_ROOT):      # agy's own scratch files
+                        files[f.replace(repo + "/", "")] += 1
+                elif name == "run_command" and args.get("toolSummary"):
+                    cmds.append(str(agy_arg(args["toolSummary"])))
+            if (o.get("content") or "").strip():
+                conclusion = o["content"]      # the last one wins
+    return cwd, prompts, files, cmds, conclusion
+
+
 def main():
     repo = sys.argv[1]
     day = sys.argv[2] if len(sys.argv) > 2 else datetime.date.today().isoformat()
     skip = [s.strip() for s in (sys.argv[3] if len(sys.argv) > 3 else "").split(",") if s.strip()]   # skip paths containing any of these (comma-separated)
     budget = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else 0   # 0 = no cap
     root = os.path.expanduser("~/.claude/projects")
-    if not os.path.isdir(root):
-        return
 
     # Only files modified since the target date's local midnight — sessions that ended earlier can't have that day's events
     cutoff = datetime.datetime.fromisoformat(day + "T00:00:00").timestamp()
@@ -147,6 +204,19 @@ def main():
                 continue
             if prompts or files:
                 sessions.append((len(prompts) + len(files), cwd, prompts, files, cmds, conclusion, n))
+
+    for cid, cwd in agy_workspaces().items():
+        p = os.path.join(AGY_ROOT, "brain", cid, ".system_generated", "logs", "transcript.jsonl")
+        try:
+            if not (cwd == repo or cwd.startswith(repo.rstrip("/") + "/")) or any(s in cwd for s in skip):
+                continue
+            if os.path.getmtime(p) < cutoff:
+                continue
+            cwd, prompts, files, cmds, conclusion = scan_agy(p, day, repo, cwd)
+        except Exception:
+            continue
+        if prompts or files:
+            sessions.append((len(prompts) + len(files), cwd, prompts, files, cmds, conclusion, "agy-" + cid))
 
     sessions.sort(reverse=True, key=lambda s: s[0])
     blocks = []

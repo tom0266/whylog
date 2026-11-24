@@ -98,7 +98,7 @@ It relies on two kinds of evidence.
 
 A day's diff can run to hundreds of thousands of characters, so files are included **largest change first, each with its own cap**. Simply truncating the diff fails, because git orders paths alphabetically: dot-folders such as editor settings use up the budget and no research code gets in. That happened on a real day.
 
-**Why: session transcripts.** From `~/.claude/projects/**/*.jsonl` it extracts only that day's events: your instructions and questions, the files that were edited, the commands that ran, and how each session ended. The raw transcripts, which can exceed 40 MB per session, never go into the prompt. This evidence is what pairs each "what" with its "why".
+**Why: session transcripts.** From `~/.claude/projects/**/*.jsonl` it extracts only that day's events: your instructions and questions, the files that were edited, the commands that ran, and how each session ended. The raw transcripts, which can exceed 40 MB per session, never go into the prompt. This evidence is what pairs each "what" with its "why". If you also use the Antigravity CLI (`agy`), its sessions under `~/.gemini/antigravity-cli/` are read the same way and show up with an `agy-` session id; nothing needs to be configured.
 
 Commits made that day, including those in independent git repos directly under `TRACK_REPO`, are added as supporting evidence. A day with no change still gets a snapshot commit (`--allow-empty`), so a quiet day is not later mistaken for a missing one. Paths with non-ASCII characters or spaces appear in the diff as written.
 
