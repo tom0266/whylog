@@ -420,13 +420,18 @@ else
   rm -f "$PROMPT_FILE"
   # A refusal comes back as ordinary prose (exit 0), not an error. The format demands TL;DR first,
   # so anything else is treated as refused/malformed: retry split by project.
-  if [ -n "$NARRATIVE" ] && ! printf '%s\n' "$NARRATIVE" | head -3 | grep -qF '**TL;DR**'; then
+  # Text before the TL;DR line (the model remarking on a harness notice, say) is dropped rather than
+  # read as a refusal: a complete summary was once thrown away for one such leading paragraph.
+  TRIMMED=$(printf '%s\n' "$NARRATIVE" | sed -n '/^\*\*TL;DR\*\*/,$p')
+  if [ -n "$TRIMMED" ]; then
+    NARRATIVE=$TRIMMED
+  elif [ -n "$NARRATIVE" ]; then
     echo "[warn] summary refused or malformed — retrying per project" >&2
     EVD=$(mktemp -d)
     printf '%s' "${SESSIONS:-$PROMPTS}" > "$EVD/sessions.txt"
     if [ -n "$DIFF_BODY" ]; then printf '%s' "$DIFF_BODY" > "$EVD/changes.txt"; else printf '%s' "$MTIME_FILES" > "$EVD/changes.txt"; fi
     printf '%s' "$COMMITS" > "$EVD/commits.txt"
-    NARRATIVE=$(python3 "$SCRIPT_DIR/split_summary.py" "$EVD" "$TRACK_REPO" "$CLAUDE_BIN" "$MODEL" "$SYS" "$TIMEOUT_SEC" "$LANGUAGE" 2>/dev/null)
+    NARRATIVE=$(python3 "$SCRIPT_DIR/split_summary.py" "$EVD" "$TRACK_REPO" "$CLAUDE_BIN" "$MODEL" "$SYS" "$TIMEOUT_SEC" "$LANGUAGE")
     rm -rf "$EVD"
   fi
 fi

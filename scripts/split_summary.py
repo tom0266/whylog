@@ -23,7 +23,8 @@ HOME = "(home)" if en else "(홈)"
 
 def read(name):
     try:
-        with open(os.path.join(ev_dir, name), encoding="utf-8") as f:
+        # errors="replace": the diff is cut by bytes (head -c), which can end mid-character
+        with open(os.path.join(ev_dir, name), encoding="utf-8", errors="replace") as f:
             return f.read()
     except FileNotFoundError:
         return ""
@@ -102,6 +103,13 @@ def first_line(text):
     return next((l.strip() for l in text.splitlines() if l.strip()), "")
 
 
+def from_marker(text, marker):
+    """Drop whatever the model wrote before the first line starting with marker."""
+    lines = text.splitlines()
+    i = next((n for n, l in enumerate(lines) if l.strip().startswith(marker)), None)
+    return text if i is None else "\n".join(lines[i:])
+
+
 sections, failed = [], []
 for g, d in final.items():
     title = g
@@ -119,7 +127,7 @@ for g, d in final.items():
     prompt += "### 세션 기록\n" + ("\n\n".join(d["sessions"]) or "없음") + "\n\n"
     prompt += "### 코드 변경\n" + ("\n".join(d["changes"]) or "없음") + "\n\n"
     prompt += "### 커밋\n" + ("\n".join(d["commits"]) or "없음")
-    out = call(prompt)
+    out = from_marker(call(prompt), "###")
     if out and first_line(out).startswith("###"):
         sections.append(out)
     else:
@@ -141,7 +149,7 @@ if en:
 else:
     head_prompt = ("[worklog-auto] 아래는 과제별로 나눠 쓴 오늘 작업 일지 본문입니다. 이것만 근거로 두 줄만 출력하세요(다른 것은 출력하지 말 것): "
                    "`**TL;DR**: ` 한 줄 — 오늘의 핵심 성과, `**오늘의 흐름**: ` 2~3문장 — 무엇을 왜 했고 어떻게 이어졌는지.\n\n" + body)
-head = call(head_prompt)
+head = from_marker(call(head_prompt), "**TL;DR**")
 if not first_line(head).startswith("**TL;DR**"):
     head = "**TL;DR**: (overall summary failed — see per-project sections)" if en else "**TL;DR**: (전체 요약 생성 실패 — 아래 과제별 요약 참고)"
 note = ("_The one-shot summary was refused, so this log was summarized per project._" if en
